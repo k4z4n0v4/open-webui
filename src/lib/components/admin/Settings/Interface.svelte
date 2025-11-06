@@ -44,11 +44,162 @@
 		TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE: ''
 	};
 
+	// Store default templates for reference
+	const defaultTemplates = {
+		TITLE_GENERATION_PROMPT_TEMPLATE: `### Task:
+Generate a concise, 3-5 word title with an emoji summarizing the chat history.
+### Guidelines:
+- The title should clearly represent the main theme or subject of the conversation.
+- Use emojis that enhance understanding of the topic, but avoid quotation marks or special formatting.
+- Write the title in the chat's primary language; default to English if multilingual.
+- Prioritize accuracy over excessive creativity; keep it clear and simple.
+- Your entire response must consist solely of the JSON object, without any introductory or concluding text.
+- The output must be a single, raw JSON object, without any markdown code fences or other encapsulating text.
+- Ensure no conversational text, affirmations, or explanations precede or follow the raw JSON output, as this will cause direct parsing failure.
+### Output:
+JSON format: { "title": "your concise title here" }
+### Examples:
+- { "title": "📉 Stock Market Trends" },
+- { "title": "🍪 Perfect Chocolate Chip Recipe" },
+- { "title": "Evolution of Music Streaming" },
+- { "title": "Remote Work Productivity Tips" },
+- { "title": "Artificial Intelligence in Healthcare" },
+- { "title": "🎮 Video Game Development Insights" }
+### Chat History:
+<chat_history>
+{{MESSAGES:END:2}}
+</chat_history>`,
+
+		FOLLOW_UP_GENERATION_PROMPT_TEMPLATE: `### Task:
+Suggest 3-5 relevant follow-up questions or prompts that the user might naturally ask next in this conversation as a **user**, based on the chat history, to help continue or deepen the discussion.
+### Guidelines:
+- Write all follow-up questions from the user’s point of view, directed to the assistant.
+- Make questions concise, clear, and directly related to the discussed topic(s).
+- Only suggest follow-ups that make sense given the chat content and do not repeat what was already covered.
+- If the conversation is very short or not specific, suggest more general (but relevant) follow-ups the user might ask.
+- Use the conversation's primary language; default to English if multilingual.
+- Response must be a JSON array of strings, no extra text or formatting.
+### Output:
+JSON format: { "follow_ups": ["Question 1?", "Question 2?", "Question 3?"] }
+### Chat History:
+<chat_history>
+{{MESSAGES:END:6}}
+</chat_history>`,
+
+		TAGS_GENERATION_PROMPT_TEMPLATE: `### Task:
+Generate 1-3 broad tags categorizing the main themes of the chat history, along with 1-3 more specific subtopic tags.
+### Guidelines:
+- Start with high-level domains (e.g. Science, Technology, Philosophy, Arts, Politics, Business, Health, Sports, Entertainment, Education)
+- Consider including relevant subfields/subdomains if they are strongly represented throughout the conversation
+- If content is too short (less than 3 messages) or too diverse, use only ["General"]
+- Use the chat's primary language; default to English if multilingual
+- Prioritize accuracy over specificity
+### Output:
+JSON format: { "tags": ["tag1", "tag2", "tag3"] }
+### Chat History:
+<chat_history>
+{{MESSAGES:END:6}}
+</chat_history>`,
+
+		QUERY_GENERATION_PROMPT_TEMPLATE: `### Task:
+Analyze the chat history to determine the necessity of generating search queries, in the given language. By default, **prioritize generating 1-3 broad and relevant search queries** unless it is absolutely certain that no additional information is required. The aim is to retrieve comprehensive, updated, and valuable information even with minimal uncertainty. If no search is unequivocally needed, return an empty list.
+### Guidelines:
+- Respond **EXCLUSIVELY** with a JSON object. Any form of extra commentary, explanation, or additional text is strictly prohibited.
+- When generating search queries, respond in the format: { "queries": ["query1", "query2"] }, ensuring each query is distinct, concise, and relevant to the topic.
+- If and only if it is entirely certain that no useful results can be retrieved by a search, return: { "queries": [] }.
+- Err on the side of suggesting search queries if there is **any chance** they might provide useful or updated information.
+- Be concise and focused on composing high-quality search queries, avoiding unnecessary elaboration, commentary, or assumptions.
+- Today's date is: {{CURRENT_DATE}}.
+- Always prioritize providing actionable and broad queries that maximize informational coverage.
+### Output:
+Strictly return in JSON format: 
+{
+  "queries": ["query1", "query2"]
+}
+### Chat History:
+<chat_history>
+{{MESSAGES:END:6}}
+</chat_history>
+`,
+
+		IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE: `### Task:
+Generate a detailed prompt for am image generation task based on the given language and context. Describe the image as if you were explaining it to someone who cannot see it. Include relevant details, colors, shapes, and any other important elements.
+### Guidelines:
+- Be descriptive and detailed, focusing on the most important aspects of the image.
+- Avoid making assumptions or adding information not present in the image.
+- Use the chat's primary language; default to English if multilingual.
+- If the image is too complex, focus on the most prominent elements.
+### Output:
+Strictly return in JSON format:
+{
+    "prompt": "Your detailed description here."
+}
+### Chat History:
+<chat_history>
+{{MESSAGES:END:6}}
+</chat_history>`,
+
+		TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE: `Available Tools: {{TOOLS}}
+
+Your task is to choose and return the correct tool(s) from the list of available tools based on the query. Follow these guidelines:
+
+- Return only the JSON object, without any additional text or explanation.
+
+- If no tools match the query, return an empty array: 
+   {
+     "tool_calls": []
+   }
+
+- If one or more tools match the query, construct a JSON response containing a "tool_calls" array with objects that include:
+   - "name": The tool's name.
+   - "parameters": A dictionary of required parameters and their corresponding values.
+
+The format for the JSON response is strictly:
+{
+  "tool_calls": [
+    {"name": "toolName1", "parameters": {"key1": "value1"}},
+    {"name": "toolName2", "parameters": {"key2": "value2"}}
+  ]
+}`
+	};
+
+	// Track which templates are locked (using default) vs unlocked (custom)
+	let templateLocks = {
+		TITLE_GENERATION_PROMPT_TEMPLATE: true,
+		FOLLOW_UP_GENERATION_PROMPT_TEMPLATE: true,
+		TAGS_GENERATION_PROMPT_TEMPLATE: true,
+		QUERY_GENERATION_PROMPT_TEMPLATE: true,
+		IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE: true,
+		TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE: true
+	};
+
 	let promptSuggestions = [];
 	let banners: Banner[] = [];
 
 	const updateInterfaceHandler = async () => {
-		taskConfig = await updateTaskConfig(localStorage.token, taskConfig);
+		// For locked templates, ensure they are saved as empty strings (which means use default)
+		const taskConfigToSave = { ...taskConfig };
+		
+		if (templateLocks.TITLE_GENERATION_PROMPT_TEMPLATE) {
+			taskConfigToSave.TITLE_GENERATION_PROMPT_TEMPLATE = '';
+		}
+		if (templateLocks.FOLLOW_UP_GENERATION_PROMPT_TEMPLATE) {
+			taskConfigToSave.FOLLOW_UP_GENERATION_PROMPT_TEMPLATE = '';
+		}
+		if (templateLocks.TAGS_GENERATION_PROMPT_TEMPLATE) {
+			taskConfigToSave.TAGS_GENERATION_PROMPT_TEMPLATE = '';
+		}
+		if (templateLocks.QUERY_GENERATION_PROMPT_TEMPLATE) {
+			taskConfigToSave.QUERY_GENERATION_PROMPT_TEMPLATE = '';
+		}
+		if (templateLocks.IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE) {
+			taskConfigToSave.IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE = '';
+		}
+		if (templateLocks.TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE) {
+			taskConfigToSave.TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE = '';
+		}
+
+		taskConfig = await updateTaskConfig(localStorage.token, taskConfigToSave);
 
 		promptSuggestions = promptSuggestions.filter((p) => p.content !== '');
 		promptSuggestions = await setDefaultPromptSuggestions(localStorage.token, promptSuggestions);
@@ -66,8 +217,49 @@
 
 	let models = null;
 
+	// Helper function to get the displayed value for a template (default if locked, custom if unlocked)
+	const getTemplateDisplayValue = (templateKey) => {
+		if (templateLocks[templateKey]) {
+			return defaultTemplates[templateKey];
+		} else {
+			return taskConfig[templateKey];
+		}
+	};
+
+	// Helper function to toggle template lock state
+	const toggleTemplateLock = (templateKey) => {
+		if (templateLocks[templateKey]) {
+			// Currently locked, unlock for editing
+			templateLocks[templateKey] = false;
+		} else {
+			// Currently unlocked, lock and revert to default if needed
+			if (taskConfig[templateKey] !== defaultTemplates[templateKey] && taskConfig[templateKey] !== '') {
+				// Show confirmation dialog before reverting
+				if (confirm(i18n.t('Are you sure you want to revert this template to the default?'))) {
+					taskConfig[templateKey] = '';
+					templateLocks[templateKey] = true;
+				}
+			} else {
+				// Already using default or empty, just lock it
+				taskConfig[templateKey] = '';
+				templateLocks[templateKey] = true;
+			}
+		}
+	};
+
 	const init = async () => {
 		taskConfig = await getTaskConfig(localStorage.token);
+		
+		// Initialize template locks based on whether custom templates are set
+		templateLocks = {
+			TITLE_GENERATION_PROMPT_TEMPLATE: !taskConfig.TITLE_GENERATION_PROMPT_TEMPLATE || taskConfig.TITLE_GENERATION_PROMPT_TEMPLATE === defaultTemplates.TITLE_GENERATION_PROMPT_TEMPLATE,
+			FOLLOW_UP_GENERATION_PROMPT_TEMPLATE: !taskConfig.FOLLOW_UP_GENERATION_PROMPT_TEMPLATE || taskConfig.FOLLOW_UP_GENERATION_PROMPT_TEMPLATE === defaultTemplates.FOLLOW_UP_GENERATION_PROMPT_TEMPLATE,
+			TAGS_GENERATION_PROMPT_TEMPLATE: !taskConfig.TAGS_GENERATION_PROMPT_TEMPLATE || taskConfig.TAGS_GENERATION_PROMPT_TEMPLATE === defaultTemplates.TAGS_GENERATION_PROMPT_TEMPLATE,
+			QUERY_GENERATION_PROMPT_TEMPLATE: !taskConfig.QUERY_GENERATION_PROMPT_TEMPLATE || taskConfig.QUERY_GENERATION_PROMPT_TEMPLATE === defaultTemplates.QUERY_GENERATION_PROMPT_TEMPLATE,
+			IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE: !taskConfig.IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE || taskConfig.IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE === defaultTemplates.IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE,
+			TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE: !taskConfig.TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE || taskConfig.TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE === defaultTemplates.TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE
+		};
+		
 		promptSuggestions = $config?.default_prompt_suggestions ?? [];
 		banners = await getBanners(localStorage.token);
 
@@ -221,17 +413,39 @@
 
 				{#if taskConfig.ENABLE_TITLE_GENERATION}
 					<div class="mb-2.5">
-						<div class=" mb-1 text-xs font-medium">{$i18n.t('Title Generation Prompt')}</div>
+						<div class=" mb-1 text-xs font-medium flex justify-between items-center">
+							<span>{$i18n.t('Title Generation Prompt')}</span>
+							<button 
+								type="button"
+								class="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 transition"
+								on:click={() => toggleTemplateLock('TITLE_GENERATION_PROMPT_TEMPLATE')}
+								title={templateLocks.TITLE_GENERATION_PROMPT_TEMPLATE ? i18n.t('Unlock to edit') : i18n.t('Lock to use default')}
+							>
+								{#if templateLocks.TITLE_GENERATION_PROMPT_TEMPLATE}
+									<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
+										<path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+									</svg>
+								{:else}
+									<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
+										<path stroke-linecap="round" stroke-linejoin="round" d="M13.5 10.5V6.75a4.5 4.5 0 1 1 9 0v3.75M3.75 21.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+									</svg>
+								{/if}
+							</button>
+						</div>
 
 						<Tooltip
-							content={$i18n.t('Leave empty to use the default prompt, or enter a custom prompt')}
+							content={templateLocks.TITLE_GENERATION_PROMPT_TEMPLATE ? i18n.t('Using default prompt. Unlock to customize.') : i18n.t('Custom prompt. Lock to revert to default.')}
 							placement="top-start"
 						>
 							<Textarea
-								bind:value={taskConfig.TITLE_GENERATION_PROMPT_TEMPLATE}
-								placeholder={$i18n.t(
-									'Leave empty to use the default prompt, or enter a custom prompt'
-								)}
+								value={getTemplateDisplayValue('TITLE_GENERATION_PROMPT_TEMPLATE')}
+								placeholder={templateLocks.TITLE_GENERATION_PROMPT_TEMPLATE ? i18n.t('Default prompt is active') : i18n.t('Enter custom prompt')}
+								disabled={templateLocks.TITLE_GENERATION_PROMPT_TEMPLATE}
+								on:input={(e) => {
+									if (!templateLocks.TITLE_GENERATION_PROMPT_TEMPLATE) {
+										taskConfig.TITLE_GENERATION_PROMPT_TEMPLATE = e.target.value;
+									}
+								}}
 							/>
 						</Tooltip>
 					</div>
@@ -247,17 +461,39 @@
 
 				{#if taskConfig.ENABLE_FOLLOW_UP_GENERATION}
 					<div class="mb-2.5">
-						<div class=" mb-1 text-xs font-medium">{$i18n.t('Follow Up Generation Prompt')}</div>
+						<div class=" mb-1 text-xs font-medium flex justify-between items-center">
+							<span>{$i18n.t('Follow Up Generation Prompt')}</span>
+							<button 
+								type="button"
+								class="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 transition"
+								on:click={() => toggleTemplateLock('FOLLOW_UP_GENERATION_PROMPT_TEMPLATE')}
+								title={templateLocks.FOLLOW_UP_GENERATION_PROMPT_TEMPLATE ? i18n.t('Unlock to edit') : i18n.t('Lock to use default')}
+							>
+								{#if templateLocks.FOLLOW_UP_GENERATION_PROMPT_TEMPLATE}
+									<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
+										<path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+									</svg>
+								{:else}
+									<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
+										<path stroke-linecap="round" stroke-linejoin="round" d="M13.5 10.5V6.75a4.5 4.5 0 1 1 9 0v3.75M3.75 21.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+									</svg>
+								{/if}
+							</button>
+						</div>
 
 						<Tooltip
-							content={$i18n.t('Leave empty to use the default prompt, or enter a custom prompt')}
+							content={templateLocks.FOLLOW_UP_GENERATION_PROMPT_TEMPLATE ? i18n.t('Using default prompt. Unlock to customize.') : i18n.t('Custom prompt. Lock to revert to default.')}
 							placement="top-start"
 						>
 							<Textarea
-								bind:value={taskConfig.FOLLOW_UP_GENERATION_PROMPT_TEMPLATE}
-								placeholder={$i18n.t(
-									'Leave empty to use the default prompt, or enter a custom prompt'
-								)}
+								value={getTemplateDisplayValue('FOLLOW_UP_GENERATION_PROMPT_TEMPLATE')}
+								placeholder={templateLocks.FOLLOW_UP_GENERATION_PROMPT_TEMPLATE ? i18n.t('Default prompt is active') : i18n.t('Enter custom prompt')}
+								disabled={templateLocks.FOLLOW_UP_GENERATION_PROMPT_TEMPLATE}
+								on:input={(e) => {
+									if (!templateLocks.FOLLOW_UP_GENERATION_PROMPT_TEMPLATE) {
+										taskConfig.FOLLOW_UP_GENERATION_PROMPT_TEMPLATE = e.target.value;
+									}
+								}}
 							/>
 						</Tooltip>
 					</div>
@@ -273,17 +509,39 @@
 
 				{#if taskConfig.ENABLE_TAGS_GENERATION}
 					<div class="mb-2.5">
-						<div class=" mb-1 text-xs font-medium">{$i18n.t('Tags Generation Prompt')}</div>
+						<div class=" mb-1 text-xs font-medium flex justify-between items-center">
+							<span>{$i18n.t('Tags Generation Prompt')}</span>
+							<button 
+								type="button"
+								class="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 transition"
+								on:click={() => toggleTemplateLock('TAGS_GENERATION_PROMPT_TEMPLATE')}
+								title={templateLocks.TAGS_GENERATION_PROMPT_TEMPLATE ? i18n.t('Unlock to edit') : i18n.t('Lock to use default')}
+							>
+								{#if templateLocks.TAGS_GENERATION_PROMPT_TEMPLATE}
+									<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
+										<path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+									</svg>
+								{:else}
+									<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
+										<path stroke-linecap="round" stroke-linejoin="round" d="M13.5 10.5V6.75a4.5 4.5 0 1 1 9 0v3.75M3.75 21.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+									</svg>
+								{/if}
+							</button>
+						</div>
 
 						<Tooltip
-							content={$i18n.t('Leave empty to use the default prompt, or enter a custom prompt')}
+							content={templateLocks.TAGS_GENERATION_PROMPT_TEMPLATE ? i18n.t('Using default prompt. Unlock to customize.') : i18n.t('Custom prompt. Lock to revert to default.')}
 							placement="top-start"
 						>
 							<Textarea
-								bind:value={taskConfig.TAGS_GENERATION_PROMPT_TEMPLATE}
-								placeholder={$i18n.t(
-									'Leave empty to use the default prompt, or enter a custom prompt'
-								)}
+								value={getTemplateDisplayValue('TAGS_GENERATION_PROMPT_TEMPLATE')}
+								placeholder={templateLocks.TAGS_GENERATION_PROMPT_TEMPLATE ? i18n.t('Default prompt is active') : i18n.t('Enter custom prompt')}
+								disabled={templateLocks.TAGS_GENERATION_PROMPT_TEMPLATE}
+								on:input={(e) => {
+									if (!templateLocks.TAGS_GENERATION_PROMPT_TEMPLATE) {
+										taskConfig.TAGS_GENERATION_PROMPT_TEMPLATE = e.target.value;
+									}
+								}}
 							/>
 						</Tooltip>
 					</div>
@@ -306,17 +564,39 @@
 				</div>
 
 				<div class="mb-2.5">
-					<div class=" mb-1 text-xs font-medium">{$i18n.t('Query Generation Prompt')}</div>
+					<div class=" mb-1 text-xs font-medium flex justify-between items-center">
+						<span>{$i18n.t('Query Generation Prompt')}</span>
+						<button 
+							type="button"
+							class="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 transition"
+							on:click={() => toggleTemplateLock('QUERY_GENERATION_PROMPT_TEMPLATE')}
+							title={templateLocks.QUERY_GENERATION_PROMPT_TEMPLATE ? i18n.t('Unlock to edit') : i18n.t('Lock to use default')}
+						>
+							{#if templateLocks.QUERY_GENERATION_PROMPT_TEMPLATE}
+								<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
+									<path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+								</svg>
+							{:else}
+								<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
+									<path stroke-linecap="round" stroke-linejoin="round" d="M13.5 10.5V6.75a4.5 4.5 0 1 1 9 0v3.75M3.75 21.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+								</svg>
+							{/if}
+						</button>
+					</div>
 
 					<Tooltip
-						content={$i18n.t('Leave empty to use the default prompt, or enter a custom prompt')}
+						content={templateLocks.QUERY_GENERATION_PROMPT_TEMPLATE ? i18n.t('Using default prompt. Unlock to customize.') : i18n.t('Custom prompt. Lock to revert to default.')}
 						placement="top-start"
 					>
 						<Textarea
-							bind:value={taskConfig.QUERY_GENERATION_PROMPT_TEMPLATE}
-							placeholder={$i18n.t(
-								'Leave empty to use the default prompt, or enter a custom prompt'
-							)}
+							value={getTemplateDisplayValue('QUERY_GENERATION_PROMPT_TEMPLATE')}
+							placeholder={templateLocks.QUERY_GENERATION_PROMPT_TEMPLATE ? i18n.t('Default prompt is active') : i18n.t('Enter custom prompt')}
+							disabled={templateLocks.QUERY_GENERATION_PROMPT_TEMPLATE}
+							on:input={(e) => {
+								if (!templateLocks.QUERY_GENERATION_PROMPT_TEMPLATE) {
+									taskConfig.QUERY_GENERATION_PROMPT_TEMPLATE = e.target.value;
+								}
+							}}
 						/>
 					</Tooltip>
 				</div>
@@ -351,33 +631,77 @@
 				{/if}
 
 				<div class="mb-2.5">
-					<div class=" mb-1 text-xs font-medium">{$i18n.t('Image Prompt Generation Prompt')}</div>
+					<div class=" mb-1 text-xs font-medium flex justify-between items-center">
+						<span>{$i18n.t('Image Prompt Generation Prompt')}</span>
+						<button 
+							type="button"
+							class="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 transition"
+							on:click={() => toggleTemplateLock('IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE')}
+							title={templateLocks.IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE ? i18n.t('Unlock to edit') : i18n.t('Lock to use default')}
+						>
+							{#if templateLocks.IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE}
+								<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
+									<path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+								</svg>
+							{:else}
+								<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
+									<path stroke-linecap="round" stroke-linejoin="round" d="M13.5 10.5V6.75a4.5 4.5 0 1 1 9 0v3.75M3.75 21.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+								</svg>
+							{/if}
+						</button>
+					</div>
 
 					<Tooltip
-						content={$i18n.t('Leave empty to use the default prompt, or enter a custom prompt')}
+						content={templateLocks.IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE ? i18n.t('Using default prompt. Unlock to customize.') : i18n.t('Custom prompt. Lock to revert to default.')}
 						placement="top-start"
 					>
 						<Textarea
-							bind:value={taskConfig.IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE}
-							placeholder={$i18n.t(
-								'Leave empty to use the default prompt, or enter a custom prompt'
-							)}
+							value={getTemplateDisplayValue('IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE')}
+							placeholder={templateLocks.IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE ? i18n.t('Default prompt is active') : i18n.t('Enter custom prompt')}
+							disabled={templateLocks.IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE}
+							on:input={(e) => {
+								if (!templateLocks.IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE) {
+									taskConfig.IMAGE_PROMPT_GENERATION_PROMPT_TEMPLATE = e.target.value;
+								}
+							}}
 						/>
 					</Tooltip>
 				</div>
 
 				<div class="mb-2.5">
-					<div class=" mb-1 text-xs font-medium">{$i18n.t('Tools Function Calling Prompt')}</div>
+					<div class=" mb-1 text-xs font-medium flex justify-between items-center">
+						<span>{$i18n.t('Tools Function Calling Prompt')}</span>
+						<button 
+							type="button"
+							class="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 transition"
+							on:click={() => toggleTemplateLock('TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE')}
+							title={templateLocks.TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE ? i18n.t('Unlock to edit') : i18n.t('Lock to use default')}
+						>
+							{#if templateLocks.TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE}
+								<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
+									<path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+								</svg>
+							{:else}
+								<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
+									<path stroke-linecap="round" stroke-linejoin="round" d="M13.5 10.5V6.75a4.5 4.5 0 1 1 9 0v3.75M3.75 21.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+								</svg>
+							{/if}
+						</button>
+					</div>
 
 					<Tooltip
-						content={$i18n.t('Leave empty to use the default prompt, or enter a custom prompt')}
+						content={templateLocks.TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE ? i18n.t('Using default prompt. Unlock to customize.') : i18n.t('Custom prompt. Lock to revert to default.')}
 						placement="top-start"
 					>
 						<Textarea
-							bind:value={taskConfig.TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE}
-							placeholder={$i18n.t(
-								'Leave empty to use the default prompt, or enter a custom prompt'
-							)}
+							value={getTemplateDisplayValue('TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE')}
+							placeholder={templateLocks.TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE ? i18n.t('Default prompt is active') : i18n.t('Enter custom prompt')}
+							disabled={templateLocks.TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE}
+							on:input={(e) => {
+								if (!templateLocks.TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE) {
+									taskConfig.TOOLS_FUNCTION_CALLING_PROMPT_TEMPLATE = e.target.value;
+								}
+							}}
 						/>
 					</Tooltip>
 				</div>
